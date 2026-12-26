@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>學校教職員線上報修系統</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+</head>
+<body class="bg-slate-100 min-h-screen text-slate-800 font-sans leading-relaxed">
+  <div id="app" class="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 relative">
+    <!-- 載入中遮罩 -->
+    <div v-if="isLoading" class="fixed inset-0 bg-white/80 backdrop-blur-sm flex flex-col items-center justify-center z-[100]">
+      <div class="w-12 h-12 border-4 border-blue-200 border-t-blue-600 rounded-full animate-spin"></div>
+      <p class="mt-4 text-slate-600 font-medium tracking-widest">資料同步中...</p>
+    </div>
+
+    <!-- 頁頭 -->
+    <header class="mb-8 flex flex-col md:flex-row md:items-center md:justify-between border-b border-slate-200 pb-4">
+      <div>
+        <h1 class="text-3xl font-bold text-slate-900">🏫 學校教職員線上報修系統</h1>
+        <p class="text-sm text-slate-500 mt-1">支援照片上傳、Email即時通知與老師線上驗收結案</p>
+      </div>
+      <button @click="showCreateModal = true" class="mt-4 md:mt-0 bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-lg shadow font-medium transition">
+        ➕ 新增報修單
+      </button>
+    </header>
+
+    <!-- 統計看板 -->
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+        <p class="text-xs text-slate-500 font-medium">總報修數</p>
+        <p class="text-2xl font-bold text-slate-800 mt-1">{{ safeRepairs.length }} 筆</p>
+      </div>
+      <div class="bg-white p-4 rounded-xl border border-amber-200 bg-amber-50/30 shadow-sm">
+        <p class="text-xs text-amber-700 font-medium">待處理</p>
+        <p class="text-2xl font-bold text-amber-600 mt-1">{{ countStatus('待處理') }} 筆</p>
+      </div>
+      <div class="bg-white p-4 rounded-xl border border-blue-200 bg-blue-50/30 shadow-sm">
+        <p class="text-xs text-blue-700 font-medium">處理中</p>
+        <p class="text-2xl font-bold text-blue-600 mt-1">{{ countStatus('處理中') }} 筆</p>
+      </div>
+      <div class="bg-white p-4 rounded-xl border border-emerald-200 bg-emerald-50/30 shadow-sm">
+        <p class="text-xs text-emerald-700 font-medium">已完工 / 結案</p>
+        <p class="text-2xl font-bold text-emerald-600 mt-1">{{ countStatus('已結案') + countStatus('已檢核') + countStatus('已修復') }} 筆</p>
+      </div>
+    </div>
+
+    <!-- 類別篩選 -->
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <span class="text-sm font-semibold text-slate-700">🔍 報修類別篩選：</span>
+      <div class="flex flex-wrap gap-2">
+        <button v-for="cat in categoriesFilterList" :key="cat" @click="selectedCategory = cat"
+                :class="selectedCategory === cat ? 'bg-slate-900 text-white font-semibold' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'"
+                class="px-3.5 py-1.5 rounded-lg text-xs transition">{{ cat }}</button>
+      </div>
+    </div>
+
+    <!-- 列表 -->
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+      <div class="p-4 border-b border-slate-100 bg-slate-50 flex justify-between items-center">
+        <h2 class="font-semibold text-slate-700">📋 維修單列表 (目前顯示: {{ selectedCategory }})</h2>
+        <button @click="fetchData" class="text-xs bg-slate-200 hover:bg-slate-300 text-slate-700 px-3 py-1.5 rounded transition">🔄 重新整理</button>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="bg-slate-100/70 text-slate-600 text-xs uppercase tracking-wider border-b border-slate-200">
+              <th class="p-4 sm:p-5">序號 🔻</th>
+              <th class="p-4 sm:p-5">報修時間</th>
+              <th class="p-4 sm:p-5">類別</th>
+              <th class="p-4 sm:p-5">損壞地點</th>
+              <th class="p-4 sm:p-5">維修項目 / 照片</th>
+              <th class="p-4 sm:p-5">登記人</th>
+              <th class="p-4 sm:p-5">修繕狀態</th>
+              <th class="p-4 sm:p-5 text-center">操作</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 text-sm">
+            <tr v-for="item in sortedRepairs" :key="item.id" class="hover:bg-slate-50/80 transition">
+              <td class="p-4 sm:p-5 font-mono font-bold text-slate-700">#{{ item.id }}</td>
+              <td class="p-4 sm:p-5 text-slate-500 whitespace-nowrap">{{ item.reportTime }}</td>
+              <td class="p-4 sm:p-5 whitespace-nowrap">
+                <span class="px-3 py-1.5 rounded-md text-xs font-medium my-1 inline-block border" :class="getCategoryClass(item.category)">{{ item.category }}</span>
+              </td>
+              <td class="p-4 sm:p-5 font-medium text-slate-800">{{ item.location }}</td>
+              <td class="p-4 sm:p-5 text-slate-700 max-w-xs">
+                <div>{{ item.item }}</div>
+                <a v-if="item.photoUrl" :href="item.photoUrl" target="_blank" class="inline-flex items-center gap-1 text-xs text-blue-600 hover:underline mt-1.5">📷 查看照片</a>
+              </td>
+              <td class="p-4 sm:p-5 text-slate-600">
+                {{ item.reporter }}
+                <div class="text-xs text-slate-400 mt-0.5" v-if="item.reporterEmail">{{ item.reporterEmail }}</div>
+              </td>
+              <td class="p-4 sm:p-5">
+                <span class="px-2.5 py-1 rounded-full text-xs font-semibold" :class="getStatusClass(item.status)">{{ item.status }}</span>
+                <div v-if="item.note" class="text-xs text-slate-500 mt-1 italic">備註: {{ item.note }}</div>
+              </td>
+              <td class="p-4 sm:p-5 text-center space-y-2">
+                <button v-if="item.status === '已修復' || item.status === '已檢核'" @click="openTeacherConfirmModal(item)"
+                        class="block w-full text-xs bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded shadow-sm transition">✅ 老師確認完工</button>
+                <button @click="openAdminAuthModal(item)"
+                        class="block w-full text-xs bg-slate-800 hover:bg-slate-900 text-white px-3 py-1.5 rounded shadow-sm transition">🔒 管理員檢核</button>
+              </td>
+            </tr>
+            <tr v-if="sortedRepairs.length === 0 && !isLoading">
+              <td colspan="8" class="text-center p-8 text-slate-400">尚無符合此條件的報修紀錄。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- 新增報修單彈窗 -->
+    <div v-if="showCreateModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+      <div class="bg-white rounded-xl shadow-xl max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto">
+        <h3 class="text-xl font-bold text-slate-800 mb-4">📝 填寫維修報修單</h3>
+        <form @submit.prevent="submitForm" class="space-y-4">
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">登記人姓名 *</label>
+            <input v-model="form.reporter" type="text" class="w-full border border-slate-300 rounded-lg p-2.5 text-sm">
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">通知用 Email *</label>
+            <input v-model="form.reporterEmail" type="email" class="w-full border border-slate-300 rounded-lg p-2.5 text-sm">
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">維修類別 *</label>
+            <select v-model="form.category" class="w-full border border-slate-300 rounded-lg p-2.5 text-sm">
+              <option value="">-- 請選擇 --</option>
+              <option value="資訊設備">資訊設備</option>
+              <option value="水電設施">水電設施</option>
+              <option value="課桌椅">課桌椅</option>
+              <option value="建築門窗">建築門窗</option>
+              <option value="其他">其他</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">損壞地點 *</label>
+            <input v-model="form.location" type="text" class="w-full border border-slate-300 rounded-lg p-2.5 text-sm">
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">損壞狀況描述 *</label>
+            <textarea v-model="form.item" rows="3" class="w-full border border-slate-300 rounded-lg p-2.5 text-sm"></textarea>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">上傳損壞照片 (可選)</label>
+            <input type="file" accept="image/*" @change="handleFileUpload" class="w-full text-xs">
+          </div>
+          <div class="flex justify-end gap-3 pt-4 border-t">
+            <button type="button" @click="closeCreateModal" class="px-4 py-2 border border-slate-300 rounded-lg text-sm">取消</button>
+            <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium">送出報修</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- 老師驗收彈窗 -->
+    <div v-if="showTeacherAuthModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+      <div class="bg-white rounded-xl shadow-xl max-w-md w-full p-6">
+        <h3 class="text-lg font-bold text-slate-800 mb-2">✅ 完工確認驗收身分驗證</h3>
+        <p class="text-xs text-slate-500 mb-4">單號：#{{ selectedTeacherItem?.id }}｜地點：{{ selectedTeacherItem?.location }}</p>
+        <input v-model="teacherEmailInput" type="email" placeholder="請輸入登記時的 Email" class="w-full border border-slate-300 rounded-lg p-2.5 text-sm">
+        <div class="flex justify-end gap-2 mt-5">
+          <button @click="showTeacherAuthModal = false" class="px-3.5 py-2 border border-slate-300 rounded-lg text-xs">取消</button>
+          <button @click="submitTeacherConfirm" class="px-4 py-2 bg-emerald-600 text-white rounded-lg text-xs font-semibold">驗證並確認結案</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 管理員密碼彈窗 -->
+    <div v-if="showAuthModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+      <div class="bg-white rounded-xl shadow-xl max-w-sm w-full p-6">
+        <h3 class="text-lg font-bold text-slate-800 mb-2">🔒 管理員身分驗證</h3>
+        <input v-model="adminPasswordInput" type="password" placeholder="請輸入密碼" class="w-full border border-slate-300 rounded-lg p-2.5 text-sm mb-4">
+        <div class="flex justify-end gap-2">
+          <button @click="showAuthModal = false" class="px-3 py-1.5 border border-slate-300 rounded text-xs">取消</button>
+          <button @click="verifyAndOpenVerifyModal" class="px-3 py-1.5 bg-slate-900 text-white rounded text-xs font-medium">確認</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 管理員檢核彈窗 -->
+    <div v-if="showVerifyModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+      <div class="bg-white rounded-xl shadow-xl max-w-lg w-full p-6">
+        <h3 class="text-xl font-bold text-slate-800 mb-2">⚙️ 維修單檢核與狀態變更</h3>
+        <div class="space-y-4">
+          <select v-model="verifyForm.status" class="w-full border border-slate-300 rounded-lg p-2.5 text-sm">
+            <option value="待處理">🟡 待處理</option>
+            <option value="處理中">🔵 處理中</option>
+            <option value="已修復">🟢 已修復 (通知老師驗收)</option>
+            <option value="已檢核">✅ 已檢核</option>
+            <option value="已結案">🎉 已結案</option>
+            <option value="無法修復">🔴 無法修復</option>
+          </select>
+          <textarea v-model="verifyForm.note" rows="3" placeholder="檢核/處理備註..." class="w-full border border-slate-300 rounded-lg p-2.5 text-sm"></textarea>
+        </div>
+        <div class="flex justify-end gap-3 pt-4 mt-4 border-t">
+          <button @click="showVerifyModal = false" class="px-4 py-2 border border-slate-300 rounded-lg text-sm">取消</button>
+          <button @click="saveVerification" class="px-4 py-2 bg-slate-900 text-white rounded-lg text-sm font-medium">儲存並通知老師</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ⚠️ 請將此處換成您剛剛部署 Apps Script 得到的 /exec 網址
+    const API_URL = "https://script.google.com/macros/s/AKfycbyaobV6At3KTpcmaucHZzBexyysg2loF1WzU2NCIkERHzXrpoFKl_ladOvKYerkldVW/exec";
+
+    const { createApp } = Vue;
+    createApp({
+      data() {
+        return {
+          isLoading: true,
+          showCreateModal: false, showAuthModal: false, showVerifyModal: false, showTeacherAuthModal: false,
+          selectedCategory: '全部',
+          categoriesFilterList: ['全部', '資訊設備', '水電設施', '課桌椅', '建築門窗', '其他'],
+          adminPasswordInput: '', verifiedPassword: '',
+          teacherEmailInput: '', selectedTeacherItem: null,
+          form: { reporter: '', reporterEmail: '', category: '', location: '', item: '', photoObj: null },
+          selectedItem: null, verifyForm: { status: '', note: '' },
+          repairs: []
+        }
+      },
+      computed: {
+        safeRepairs() { return Array.isArray(this.repairs) ? this.repairs : []; },
+        filteredRepairs() {
+          return this.selectedCategory === '全部' ? this.safeRepairs : this.safeRepairs.filter(r => r.category === this.selectedCategory);
+        },
+        sortedRepairs() { return [...this.filteredRepairs].sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0)); }
+      },
+      mounted() {
+        const cached = localStorage.getItem('school_repairs_cache');
+        if (cached) { try { this.repairs = JSON.parse(cached); this.isLoading = false; } catch(e) {} }
+
+        const urlParams = new URLSearchParams(window.location.search);
+        const urlId = urlParams.get('id'), urlEmail = urlParams.get('email');
+
+        this.fetchData(() => {
+          if (urlId && urlEmail) {
+            const target = this.safeRepairs.find(r => String(r.id) === String(urlId));
+            if (target && (target.status === '已修復' || target.status === '已檢核')) {
+              this.selectedTeacherItem = target;
+              this.teacherEmailInput = urlEmail;
+              this.showTeacherAuthModal = true;
+            }
+          }
+        });
+      },
+      methods: {
+        async callPost(body) {
+          // 使用 text/plain 避開瀏覽器對 Apps Script 的 CORS 預檢限制
+          const res = await fetch(API_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify(body)
+          });
+          const json = await res.json();
+          if (json.status === 'error') throw new Error(json.message);
+          return json;
+        },
+        async fetchData(callback) {
+          try {
+            const res = await fetch(API_URL);
+            const json = await res.json();
+            if (json.status === 'success' && Array.isArray(json.data)) {
+              this.repairs = json.data;
+              localStorage.setItem('school_repairs_cache', JSON.stringify(json.data));
+            }
+          } catch (e) { console.error(e); }
+          finally { this.isLoading = false; if (callback) callback(); }
+        },
+        handleFileUpload(e) {
+          const file = e.target.files[0];
+          if (!file || file.size > 5 * 1024 * 1024) return;
+          const reader = new FileReader();
+          reader.onload = (evt) => {
+            this.form.photoObj = { base64: evt.target.result.split(',')[1], mimeType: file.type, fileName: file.name };
+          };
+          reader.readAsDataURL(file);
+        },
+        async submitForm() {
+          if (!this.form.reporter || !this.form.reporterEmail.includes('@') || !this.form.category || !this.form.location || !this.form.item) {
+            return alert('請填寫所有必填欄位！');
+          }
+          this.isLoading = true;
+          try {
+            const payload = { ...this.form, status: '待處理' };
+            const json = await this.callPost({ action: 'add', payload });
+            this.repairs.unshift({ ...payload, id: json.data.nextId, photoUrl: json.data.photoUrl, reportTime: json.data.reportTime });
+            localStorage.setItem('school_repairs_cache', JSON.stringify(this.repairs));
+            this.closeCreateModal();
+            alert('✅ 報修單已成功送出！');
+          } catch (e) { alert('送出失敗：' + e.message); }
+          finally { this.isLoading = false; }
+        },
+        closeCreateModal() {
+          this.showCreateModal = false;
+          this.form = { reporter: '', reporterEmail: '', category: '', location: '', item: '', photoObj: null };
+        },
+        openTeacherConfirmModal(item) { this.selectedTeacherItem = item; this.teacherEmailInput = ''; this.showTeacherAuthModal = true; },
+        async submitTeacherConfirm() {
+          if (!this.teacherEmailInput.trim()) return alert('請輸入 Email！');
+          this.isLoading = true;
+          try {
+            await this.callPost({ action: 'confirm', id: this.selectedTeacherItem.id, email: this.teacherEmailInput });
+            this.selectedTeacherItem.status = '已結案';
+            this.selectedTeacherItem.note = (this.selectedTeacherItem.note || '') + ' (老師已線上驗收完工)';
+            localStorage.setItem('school_repairs_cache', JSON.stringify(this.repairs));
+            this.showTeacherAuthModal = false;
+            alert('🎉 驗收結案成功！');
+          } catch (e) { alert('驗收失敗：' + e.message); }
+          finally { this.isLoading = false; }
+        },
+        openAdminAuthModal(item) {
+          this.selectedItem = item;
+          if (this.verifiedPassword) { this.openVerifyModal(); } else { this.adminPasswordInput = ''; this.showAuthModal = true; }
+        },
+        async verifyAndOpenVerifyModal() {
+          this.isLoading = true;
+          try {
+            const json = await this.callPost({ action: 'verifyPassword', password: this.adminPasswordInput });
+            if (json.valid) {
+              this.verifiedPassword = this.adminPasswordInput;
+              this.showAuthModal = false;
+              this.openVerifyModal();
+            } else { alert('❌ 密碼錯誤！'); }
+          } catch (e) { alert(e.message); }
+          finally { this.isLoading = false; }
+        },
+        openVerifyModal() { this.verifyForm = { status: this.selectedItem.status, note: this.selectedItem.note || '' }; this.showVerifyModal = true; },
+        async saveVerification() {
+          this.isLoading = true;
+          try {
+            const frontendUrl = window.location.origin + window.location.pathname;
+            await this.callPost({
+              action: 'update',
+              payload: { id: this.selectedItem.id, status: this.verifyForm.status, note: this.verifyForm.note, password: this.verifiedPassword, frontendUrl }
+            });
+            this.selectedItem.status = this.verifyForm.status;
+            this.selectedItem.note = this.verifyForm.note;
+            localStorage.setItem('school_repairs_cache', JSON.stringify(this.repairs));
+            this.showVerifyModal = false;
+            alert('✅ 狀態已更新，並已寄發信件通知報修老師！');
+          } catch (e) { alert('更新失敗：' + e.message); }
+          finally { this.isLoading = false; }
+        },
+        countStatus(k) { return this.safeRepairs.filter(r => r.status && r.status.includes(k)).length; },
+        getCategoryClass(c) {
+          return { '資訊設備': 'bg-purple-50 text-purple-700 border-purple-200', '水電設施': 'bg-blue-50 text-blue-700 border-blue-200', '課桌椅': 'bg-orange-50 text-orange-700 border-orange-200', '建築門窗': 'bg-teal-50 text-teal-700 border-teal-200' }[c] || 'bg-slate-50 text-slate-700 border-slate-200';
+        },
+        getStatusClass(s) {
+          return { '待處理': 'bg-amber-100 text-amber-800', '處理中': 'bg-blue-100 text-blue-800', '已修復': 'bg-emerald-100 text-emerald-800', '已檢核': 'bg-emerald-200 text-emerald-900', '已結案': 'bg-slate-200 text-slate-800', '無法修復': 'bg-rose-100 text-rose-800' }[s] || 'bg-slate-100 text-slate-700';
+        }
+      }
+    }).mount('#app');
+  </script>
+</body>
+</html>
